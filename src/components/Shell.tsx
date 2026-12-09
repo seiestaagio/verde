@@ -9,11 +9,11 @@ const LINKS = [
   { to: "/clientes", label: "Clientes e Repasses", end: false },
   { to: "/estagiarios", label: "Estagiários", end: false },
   { to: "/ofertas", label: "Ofertas", end: false },
-  { to: "/despesas", label: "Despesas", end: false },
+  { to: "/financeiro", label: "Financeiro", end: false },
 ]
 
 export function Shell() {
-  const { competence, setCompetence, session, logout, reset } = useStore()
+  const { competence, setCompetence, session, logout, reset, role, setRole } = useStore()
   const toast = useToast()
   const index = (MONTHS as readonly string[]).indexOf(competence)
 
@@ -60,6 +60,13 @@ export function Shell() {
               ›
             </button>
           </div>
+          <label className="role-switch">
+            Papel
+            <select className="input" aria-label="Papel de acesso" value={role} onChange={(event) => setRole(event.target.value as "operacao" | "financeiro")}>
+              <option value="operacao">Operação</option>
+              <option value="financeiro">Financeiro</option>
+            </select>
+          </label>
           <details className="userbox">
             <summary>{session?.name ?? "Conta"}</summary>
             <div>

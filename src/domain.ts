@@ -1,5 +1,7 @@
 import { round2, sum } from "./format"
 import type {
+  Allocation,
+  Contract,
   DB,
   Expense,
   ExtraRevenue,
@@ -148,7 +150,7 @@ export function clientMonthFigures(rule: FeeRule, lines: FigureLine[]): ClientFi
 export function companyResult(args: {
   clients: { id: string; feeRule: FeeRule }[]
   lines: { clientId: string; bolsa: number; paymentStatus: PaymentStatus }[]
-  receipts: { clientId: string; status: "aberto" | "recebido" }[]
+  receipts: { clientId: string; status: "aberto" | "parcial" | "recebido" }[]
   extras: { amount: number; status: ExtraRevenue["status"] }[]
   expenses: { amount: number; status: Expense["status"] }[]
 }): MonthResult {
@@ -309,61 +311,287 @@ export function repeatFixed(db: DB, ym: string): { db: DB; count: number } {
   }
 }
 
+export function isMonthClosed(db: DB, ym: string): boolean {
+  return db.closedMonths.includes(ym)
+}
+
+export function receiptStanding(received: number, due: number): "aberto" | "parcial" | "recebido" {
+  if (received <= 0.009) return "aberto"
+  if (due > 0 && received + 0.009 < due) return "parcial"
+  return "recebido"
+}
+
+export function activeAllocations(db: DB, clientId?: string, ym?: string): Allocation[] {
+  return db.allocations.filter((item) => {
+    if (item.reversalOf || item.reversedAt) return false
+    if (clientId && item.clientId !== clientId) return false
+    if (ym && item.competence !== ym) return false
+    return true
+  })
+}
+
+export function unallocatedReceived(db: DB, clientId: string, ym: string): number {
+  const receipt = db.receipts.find((item) => item.clientId === clientId && item.competence === ym)
+  const received = receipt?.receivedAmount ?? 0
+  const used = sum(activeAllocations(db, clientId, ym).map((item) => item.amount))
+  return round2(Math.max(0, received - used))
+}
+
+export type BatchItem = { id: string; label: string; amount: number; why: string }
+
+export function batchPreview(db: DB, clientId: string, ym: string): { eligible: BatchItem[]; excluded: BatchItem[] } {
+  const eligible: BatchItem[] = []
+  const excluded: BatchItem[] = []
+  if (isMonthClosed(db, ym)) {
+    excluded.push({ id: "mes", label: "Competência", amount: 0, why: "Mês fechado. A alocação não altera o fechamento." })
+    return { eligible, excluded }
+  }
+  const client = db.clients.find((item) => item.id === clientId)
+  const lines = db.lines.filter((line) => line.clientId === clientId && line.competence === ym)
+  if (!client) return { eligible, excluded }
+  const figures = clientMonthFigures(client.feeRule, lines)
+  let room = unallocatedReceived(db, clientId, ym)
+  const feeAllocated = sum(activeAllocations(db, clientId, ym).filter((item) => item.target === "taxa").map((item) => item.amount))
+  const feeGap = round2(Math.max(0, figures.fee - feeAllocated))
+  if (feeGap > 0 && room > 0) {
+    const amount = round2(Math.min(feeGap, room))
+    eligible.push({ id: "taxa", label: "Taxa de serviço", amount, why: "Cabe no recebimento que ainda não foi alocado." })
+    room = round2(room - amount)
+  } else if (feeGap > 0) {
+    excluded.push({ id: "taxa", label: "Taxa de serviço", amount: feeGap, why: "Sem recebimento livre para alocar a taxa." })
+  }
+  for (const line of lines) {
+    const intern = db.interns.find((item) => item.id === line.internId)
+    const label = intern?.name ?? "Estagiário"
+    const already = sum(
+      activeAllocations(db, clientId, ym)
+        .filter((item) => item.lineId === line.id)
+        .map((item) => item.amount),
+    )
+    if (line.paymentStatus === "retido") {
+      excluded.push({ id: line.id, label, amount: line.bolsa, why: "Retido. A bolsa fica em custódia e não quita o repasse." })
+      continue
+    }
+    if (already >= line.bolsa - 0.009) {
+      excluded.push({ id: line.id, label, amount: 0, why: "Já alocada." })
+      continue
+    }
+    const gap = round2(line.bolsa - already)
+    if (room <= 0) {
+      excluded.push({ id: line.id, label, amount: gap, why: "Sem saldo recebido para esta bolsa." })
+      continue
+    }
+    const amount = round2(Math.min(gap, room))
+    eligible.push({ id: line.id, label, amount, why: "Bolsa pendente coberta pelo recebimento." })
+    room = round2(room - amount)
+  }
+  return { eligible, excluded }
+}
+
+export function batchAllocate(db: DB, clientId: string, ym: string, today = HOJE): DB {
+  const preview = batchPreview(db, clientId, ym)
+  if (preview.eligible.length === 0) return db
+  const allocations = [...db.allocations]
+  for (const item of preview.eligible) {
+    allocations.push({
+      id: `al-${clientId}-${ym}-${item.id}-${allocations.length}`,
+      clientId,
+      competence: ym,
+      target: item.id === "taxa" ? "taxa" : "bolsa",
+      lineId: item.id === "taxa" ? undefined : item.id,
+      amount: item.amount,
+      createdAt: today,
+      note: item.why,
+    })
+  }
+  return { ...db, allocations }
+}
+
+export function reverseAllocation(db: DB, allocationId: string, reason: string, today = HOJE): DB {
+  const clean = reason.trim()
+  if (!clean) return db
+  const original = db.allocations.find((item) => item.id === allocationId)
+  if (!original || original.reversedAt || original.reversalOf) return db
+  return {
+    ...db,
+    allocations: [
+      ...db.allocations.map((item) => (item.id === allocationId ? { ...item, reversedAt: today, reversalReason: clean } : item)),
+      {
+        ...original,
+        id: `al-estorno-${allocationId}`,
+        amount: round2(-original.amount),
+        createdAt: today,
+        reversalOf: allocationId,
+        note: clean,
+        reversedAt: undefined,
+        reversalReason: undefined,
+      },
+    ],
+  }
+}
+
+export function recordCorrection(db: DB, lineId: string, bolsa: number, reason: string, today = HOJE): DB {
+  const clean = reason.trim()
+  const line = db.lines.find((item) => item.id === lineId)
+  if (!line || !clean || !isMonthClosed(db, line.competence)) return db
+  const intern = db.interns.find((item) => item.id === line.internId)
+  return {
+    ...db,
+    lines: db.lines.map((item) => (item.id === lineId ? { ...item, bolsa } : item)),
+    corrections: [
+      ...db.corrections,
+      {
+        id: `cor-${lineId}-${db.corrections.length}`,
+        competence: line.competence,
+        lineId,
+        internName: intern?.name ?? "Estagiário",
+        reason: clean,
+        before: line.bolsa.toFixed(2),
+        after: bolsa.toFixed(2),
+        createdAt: today,
+      },
+    ],
+  }
+}
+
 export function approveCandidate(
   db: DB,
   offerId: string,
   applicantId: string,
-  entryDate: string,
-): { ok: true; db: DB; internId: string; months: string[] } | { ok: false; error: string } {
+): { ok: true; db: DB } | { ok: false; error: string } {
   const offer = db.offers.find((item) => item.id === offerId)
   const applicant = db.applicants.find((item) => item.id === applicantId)
   if (!offer || !applicant) return { ok: false, error: "Oferta ou candidato não encontrado." }
-  if (offer.filled >= offer.vacancies) return { ok: false, error: "As vagas desta oferta já foram preenchidas." }
   if (db.interns.some((intern) => intern.originOfferId === offerId && intern.originApplicantId === applicantId)) {
-    return { ok: false, error: "Este candidato já foi aprovado nesta oferta." }
+    return { ok: false, error: "Esta candidatura já virou contrato ativo." }
   }
-  const internId = `e-${offerId}-${applicantId}`
-  const intern: Intern = {
-    id: internId,
-    name: applicant.name,
+  const already = db.indications.find((item) => item.offerId === offerId && item.applicantId === applicantId && item.approved)
+  if (already) return { ok: false, error: "Candidatura já aprovada. A ativação só acontece depois do TCE." }
+  const indications = db.indications.some((item) => item.offerId === offerId && item.applicantId === applicantId)
+    ? db.indications.map((item) =>
+        item.offerId === offerId && item.applicantId === applicantId ? { ...item, approved: true } : item,
+      )
+    : [...db.indications, { id: `ind-${offerId}-${applicantId}`, offerId, applicantId, approved: true }]
+  const approvedCount = indications.filter((item) => item.offerId === offerId && item.approved).length
+  return {
+    ok: true,
+    db: {
+      ...db,
+      indications,
+      offers: db.offers.map((item) =>
+        item.id === offerId ? { ...item, stage: "aprovado", filled: Math.min(item.vacancies, approvedCount) } : item,
+      ),
+    },
+  }
+}
+
+export function prepareContract(db: DB, offerId: string, applicantId: string): { ok: true; db: DB; contractId: string } | { ok: false; error: string } {
+  const offer = db.offers.find((item) => item.id === offerId)
+  const applicant = db.applicants.find((item) => item.id === applicantId)
+  if (!offer || !applicant) return { ok: false, error: "Oferta ou candidato não encontrado." }
+  const existing = db.contracts.find((item) => item.offerId === offerId && item.applicantId === applicantId)
+  if (existing) return { ok: true, db, contractId: existing.id }
+  const personId = applicant.personId ?? `p-${applicant.id}`
+  const people = db.people.some((item) => item.id === personId)
+    ? db.people
+    : [...db.people, { id: personId, name: applicant.name, cpf: applicant.cpf ?? "", email: applicant.email, phone: applicant.phone }]
+  const contractId = `tce-${offerId}-${applicantId}`
+  const contract: Contract = {
+    id: contractId,
+    personId,
+    offerId,
+    applicantId,
     clientId: offer.clientId,
-    course: offer.course,
-    institution: applicant.institution,
-    phone: applicant.phone,
-    defaultBolsa: offer.bolsa,
+    enrollment: `MAT-${offerId}-${applicantId}`.toUpperCase(),
+    plan: `Atividades de ${offer.course} conforme a vaga aprovada.`,
+    parties: `Verde Integração de Estágios, concedente e ${applicant.name}.`,
+    schedule: offer.schedule,
+    insurance: "Apólice a informar",
+    signatures: [
+      { party: "Verde", signed: false },
+      { party: "Concedente", signed: false },
+      { party: "Estudante", signed: false },
+    ],
+    startDate: "2027-01-12",
+    endDate: addMonths("2027-01-12", 12),
+    bolsa: offer.bolsa,
+    status: "formalizacao",
+  }
+  return { ok: true, contractId, db: { ...db, people, contracts: [...db.contracts, contract] } }
+}
+
+export function signContract(db: DB, contractId: string, party: string, today = HOJE): DB {
+  return {
+    ...db,
+    contracts: db.contracts.map((contract) => {
+      if (contract.id !== contractId) return contract
+      const signatures = contract.signatures.map((item) =>
+        item.party === party ? { ...item, signed: true, signedAt: today } : item,
+      )
+      const complete = signatures.every((item) => item.signed)
+      const status = contract.status === "ativo" || contract.status === "encerrado" ? contract.status : complete ? "assinado" : "formalizacao"
+      return { ...contract, signatures, status }
+    }),
+  }
+}
+
+export function activateContract(
+  db: DB,
+  contractId: string,
+): { ok: true; db: DB; internId: string; months: string[] } | { ok: false; error: string } {
+  const contract = db.contracts.find((item) => item.id === contractId)
+  if (!contract) return { ok: false, error: "TCE não encontrado." }
+  if (contract.signatures.some((item) => !item.signed) || contract.status === "formalizacao" || contract.status === "rascunho") {
+    return { ok: false, error: "Falta assinatura. O contrato permanece em formalização." }
+  }
+  if (contract.status === "ativo" && contract.internId) return { ok: false, error: "Contrato já está ativo." }
+  const startMonth = contract.startDate.slice(0, 7)
+  if (isMonthClosed(db, startMonth)) return { ok: false, error: "A competência de início está fechada e não muda." }
+  const base = db.openedMonths.includes(startMonth) || !(MONTHS as readonly string[]).includes(startMonth) ? db : withCompetenceOpened(db, startMonth)
+  const applicant = base.applicants.find((item) => item.id === contract.applicantId)
+  const person = base.people.find((item) => item.id === contract.personId)
+  const internId = contract.internId ?? `e-${contract.id}`
+  const existing = base.interns.find((item) => item.id === internId)
+  const intern: Intern = existing ?? {
+    id: internId,
+    name: person?.name ?? applicant?.name ?? "Estagiário",
+    clientId: contract.clientId,
+    course: db.offers.find((item) => item.id === contract.offerId)?.course ?? "",
+    institution: applicant?.institution ?? "",
+    phone: person?.phone ?? "",
+    defaultBolsa: contract.bolsa,
     bank: "",
     agency: "",
     account: "",
     pixKey: "",
-    entryDate,
-    endDate: addMonths(entryDate, 12),
+    entryDate: contract.startDate,
+    endDate: contract.endDate,
     status: "ativo",
     recesso: { status: "sem_recesso" },
-    originOfferId: offerId,
-    originApplicantId: applicantId,
+    originOfferId: contract.offerId,
+    originApplicantId: contract.applicantId,
+    personId: contract.personId,
+    contractId: contract.id,
   }
   const months: string[] = []
-  const lines = [...db.lines]
-  for (const ym of db.openedMonths) {
+  const lines = [...base.lines]
+  for (const ym of base.openedMonths) {
+    if (ym < startMonth || isMonthClosed(db, ym)) continue
     if (!activeInMonth(intern, ym)) continue
+    if (lines.some((line) => line.internId === intern.id && line.competence === ym)) continue
     lines.push(makeLine(intern, ym))
     months.push(ym)
   }
-  const indications = db.indications.some((item) => item.offerId === offerId && item.applicantId === applicantId)
-    ? db.indications
-    : [...db.indications, { id: `ind-${offerId}-${applicantId}`, offerId, applicantId }]
   return {
     ok: true,
     internId,
     months,
     db: {
-      ...db,
-      interns: [...db.interns, intern],
+      ...base,
+      interns: existing ? base.interns.map((item) => (item.id === internId ? { ...intern, status: "ativo", contractId: contract.id } : item)) : [...base.interns, intern],
       lines,
-      indications,
-      offers: db.offers.map((item) =>
-        item.id === offerId ? { ...item, filled: item.filled + 1, stage: "aprovado" } : item,
-      ),
+      contracts: base.contracts.map((item) => (item.id === contractId ? { ...item, status: "ativo", internId } : item)),
+      openedMonths: base.openedMonths,
     },
   }
 }

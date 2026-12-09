@@ -25,7 +25,8 @@ export function App() {
         <Route path="/clientes/:clientId" element={<ClientSheet />} />
         <Route path="/estagiarios" element={<Interns />} />
         <Route path="/ofertas" element={<Offers />} />
-        <Route path="/despesas" element={<Expenses />} />
+        <Route path="/financeiro" element={<Expenses />} />
+        <Route path="/despesas" element={<Navigate to="/financeiro" replace />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

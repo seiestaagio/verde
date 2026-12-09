@@ -7,7 +7,7 @@ import { useStore } from "../store"
 import type { OfferStage } from "../types"
 
 export function Offers() {
-  const { db, setOfferStage, updateOffer, addOffer, indicate, approveApplicant } = useStore()
+  const { db, setOfferStage, updateOffer, addOffer, indicate, approveApplicant, prepareContract, activateContract, signContract } = useStore()
   const toast = useToast()
   const [params, setParams] = useSearchParams()
   const tab = params.get("aba") === "inscritos" ? "inscritos" : "pipeline"
@@ -84,9 +84,22 @@ export function Offers() {
                 toast(result.error)
                 return
               }
-              const when = result.months.length ? result.months.map((ym) => monthLabel(ym)).join(", ") : "quando a competência for aberta"
-              toast(`${name} virou estagiário ativo. Repasse pendente em ${when}. Cadastre banco e Pix antes de pagar.`)
+              toast(`${name} foi aprovado na candidatura. Isso não ativa o estágio. O próximo passo é preparar o TCE.`)
             }}
+            onPrepare={(applicantId) => {
+              const result = prepareContract(offer.id, applicantId)
+              toast(result.ok ? "TCE aberto em formalização. Falta assinatura, então ninguém é ativado." : result.error)
+            }}
+            onActivate={(contractId) => {
+              const result = activateContract(contractId)
+              if (!result.ok) {
+                toast(result.error)
+                return
+              }
+              const when = result.months.length ? result.months.map((ym) => monthLabel(ym)).join(", ") : "nenhuma competência aberta"
+              toast(`Contrato ativo. O repasse entrou em ${when}. Mês fechado não foi alterado.`)
+            }}
+            onSign={(contractId, party) => signContract(contractId, party)}
             onStage={(stage) => setOfferStage(offer.id, stage)}
             onPatch={(patch) => updateOffer(offer.id, patch)}
           />
@@ -111,12 +124,18 @@ function OfferDetail({
   offerId,
   onIndicate,
   onApprove,
+  onPrepare,
+  onActivate,
+  onSign,
   onStage,
   onPatch,
 }: {
   offerId: string
   onIndicate: (applicantId: string) => void
   onApprove: (applicantId: string, name: string) => void
+  onPrepare: (applicantId: string) => void
+  onActivate: (contractId: string) => void
+  onSign: (contractId: string, party: string) => void
   onStage: (stage: OfferStage) => void
   onPatch: (patch: { course?: string; bolsa?: number; schedule?: string; vacancies?: number }) => void
 }) {
@@ -158,7 +177,7 @@ function OfferDetail({
         />
       </label>
       <p className="hint">
-        {offer.filled} de {offer.vacancies} preenchida{offer.vacancies === 1 ? "" : "s"}. Aprovar um inscrito cria o estagiário ativo e o repasse pendente.
+        {offer.filled} de {offer.vacancies} preenchida{offer.vacancies === 1 ? "" : "s"}. Aprovar não ativa. A ativação só ocorre depois do TCE assinado, na data de início.
       </p>
       <h3>Indicados</h3>
       {indicated.length === 0 ? <p className="hint">Ninguém indicado ainda. Busque na base abaixo.</p> : null}
@@ -173,16 +192,44 @@ function OfferDetail({
               <small>
                 {applicant.course} · {applicant.city} · {applicant.shift}
               </small>
+              {applicant.duplicateOf ? <small>Inscrição duplicada de outro cadastro.</small> : null}
+              {db.indications.filter((other) => other.applicantId === applicant.id).length > 1 ? <small>Esta pessoa também está em outra oferta.</small> : null}
               {intern ? (
                 <Link to={`/estagiarios?foco=${intern.id}`}>Estagiário ativo</Link>
               ) : (
-                <button className="btn primary" type="button" disabled={offer.filled >= offer.vacancies} onClick={() => onApprove(applicant.id, applicant.name)}>
-                  Aprovar e ativar
-                </button>
+                <span className="actions">
+                  <button className="btn" type="button" disabled={item.approved} onClick={() => onApprove(applicant.id, applicant.name)}>
+                    {item.approved ? "Candidatura aprovada" : "Aprovar candidatura"}
+                  </button>
+                  <button className="btn" type="button" onClick={() => onPrepare(applicant.id)}>Preparar contratação</button>
+                </span>
               )}
             </li>
           )
         })}
+      </ul>
+      <h3>TCE desta vaga</h3>
+      {db.contracts.filter((contract) => contract.offerId === offer.id).length === 0 ? <p className="hint">Nenhum TCE ainda.</p> : null}
+      <ul className="alert-list">
+        {db.contracts.filter((contract) => contract.offerId === offer.id).map((contract) => (
+          <li key={contract.id}>
+            <strong>{contract.enrollment} · {contract.status}</strong>
+            <small>Matrícula {contract.enrollment}. Plano: {contract.plan}</small>
+            <small>Partes: {contract.parties}. Jornada: {contract.schedule}. Seguro: {contract.insurance}.</small>
+            <small>Início {contract.startDate}. {contract.signatures.map((sign) => `${sign.party}: ${sign.signed ? "assinou" : "falta"}`).join(" · ")}</small>
+            {db.documents.filter((doc) => doc.offerId === offer.id).map((doc) => (
+              <small key={doc.id}>Documento da oferta: {doc.title} ({doc.filename}). {doc.note}</small>
+            ))}
+            <span className="actions">
+              {contract.signatures.filter((sign) => !sign.signed).map((sign) => (
+                <button key={sign.party} className="btn small" type="button" onClick={() => onSign(contract.id, sign.party)}>Assinar {sign.party}</button>
+              ))}
+              <button className="btn primary" type="button" disabled={contract.status !== "assinado"} onClick={() => onActivate(contract.id)}>
+                Ativar na data de início
+              </button>
+            </span>
+          </li>
+        ))}
       </ul>
       <h3>Buscar na base de inscritos</h3>
       <input className="input" placeholder="Nome, curso ou cidade" value={search} onChange={(event) => setSearch(event.target.value)} aria-label="Buscar inscrito" />
@@ -279,6 +326,7 @@ function Applicants({ query, setQuery }: { query: string; setQuery: (value: stri
                 </td>
                 <td>
                   {applicant.course}
+                  {applicant.duplicateOf ? <small className="muted block">Inscrição duplicada</small> : null}
                   {db.interns.some((intern) => intern.originApplicantId === applicant.id) ? (
                     <small className="muted block">Já é estagiário</small>
                   ) : null}

@@ -3,7 +3,11 @@ export type FeeRule =
   | { type: "fixed"; amount: number }
 
 export type PaymentStatus = "pendente" | "pago" | "retido"
-export type ReceiptStatus = "aberto" | "recebido"
+export type ReceiptStatus = "aberto" | "parcial" | "recebido"
+export type AllocationTarget = "taxa" | "bolsa" | "custodia"
+export type ContractStatus = "rascunho" | "formalizacao" | "assinado" | "ativo" | "encerrado"
+export type StatementStatus = "conciliado" | "diferenca" | "devolvido" | "em_aberto"
+export type AppRole = "operacao" | "financeiro"
 export type InternStatus = "ativo" | "baixa"
 export type RecessoStatus = "sem_recesso" | "agendado" | "em_recesso" | "gozado"
 export type OfferStage = "triagem" | "encaminhado" | "entrevista" | "aprovado"
@@ -47,6 +51,8 @@ export type Intern = {
   recesso: Recesso
   originOfferId?: string
   originApplicantId?: string
+  personId?: string
+  contractId?: string
 }
 
 export type RepasseLine = {
@@ -66,6 +72,7 @@ export type ClientReceipt = {
   competence: string
   status: ReceiptStatus
   receivedAt?: string
+  receivedAmount?: number
 }
 
 export type Category = {
@@ -114,16 +121,101 @@ export type Applicant = {
   phone: string
   email: string
   shift: string
+  personId?: string
+  cpf?: string
+  duplicateOf?: string
 }
 
 export type Indication = {
   id: string
   offerId: string
   applicantId: string
+  approved?: boolean
+}
+
+export type Person = {
+  id: string
+  name: string
+  cpf: string
+  email: string
+  phone: string
+}
+
+export type Signature = {
+  party: string
+  signed: boolean
+  signedAt?: string
+}
+
+export type Contract = {
+  id: string
+  personId: string
+  internId?: string
+  offerId?: string
+  applicantId?: string
+  clientId: string
+  enrollment: string
+  plan: string
+  parties: string
+  schedule: string
+  insurance: string
+  signatures: Signature[]
+  startDate: string
+  endDate: string
+  bolsa: number
+  status: ContractStatus
+}
+
+export type OfferDocument = {
+  id: string
+  offerId: string
+  title: string
+  filename: string
+  receivedAt: string
+  note: string
+}
+
+export type Allocation = {
+  id: string
+  clientId: string
+  competence: string
+  target: AllocationTarget
+  lineId?: string
+  amount: number
+  createdAt: string
+  note?: string
+  reversalOf?: string
+  reversedAt?: string
+  reversalReason?: string
+}
+
+export type StatementLine = {
+  id: string
+  date: string
+  description: string
+  amount: number
+  kind: "entrada" | "saida" | "estorno"
+  competence: string
+  clientId?: string
+  receiptId?: string
+  status: StatementStatus
+  difference?: number
+  note: string
+}
+
+export type Correction = {
+  id: string
+  competence: string
+  lineId: string
+  internName: string
+  reason: string
+  before: string
+  after: string
+  createdAt: string
 }
 
 export type DB = {
-  version: 1
+  version: 2
   clients: Client[]
   interns: Intern[]
   lines: RepasseLine[]
@@ -135,4 +227,11 @@ export type DB = {
   applicants: Applicant[]
   indications: Indication[]
   openedMonths: string[]
+  people: Person[]
+  contracts: Contract[]
+  documents: OfferDocument[]
+  allocations: Allocation[]
+  statements: StatementLine[]
+  corrections: Correction[]
+  closedMonths: string[]
 }

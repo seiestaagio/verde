@@ -196,6 +196,14 @@ export function InternDrawer({ internId, onClose }: { internId: string; onClose:
           )}
         </div>
         {intern.originOfferId ? <p className="hint">Entrou por uma oferta aprovada na base de inscritos.</p> : null}
+        {db.lines.some((line) => line.internId === intern.id && line.paymentStatus === "retido" && intern.status === "baixa") ? (
+          <p className="hint">
+            Baixa registrada, mas ainda há custódia: {db.lines.filter((line) => line.internId === intern.id && line.paymentStatus === "retido").map((line) => `${line.competence} ${line.bolsa.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}`).join(", ")}. A baixa não zerou esse saldo.
+          </p>
+        ) : null}
+        {db.contracts.filter((contract) => contract.personId === intern.personId).length > 1 ? (
+          <p className="hint">Esta pessoa tem mais de um contrato. O cadastro da pessoa permanece o mesmo.</p>
+        ) : null}
       </div>
     </Drawer>
   )

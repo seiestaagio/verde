@@ -3,17 +3,27 @@ import {
   CURRENT_MONTH,
   HOJE,
   MONTHS,
+  activateContract,
   approveCandidate,
+  batchAllocate,
+  clientMonthFigures,
   giveBaixa,
+  isMonthClosed,
   moveInternClient,
+  prepareContract,
+  receiptStanding,
+  recordCorrection,
   repeatFixed,
+  reverseAllocation,
   setPayment,
+  signContract,
   undoBaixa,
   withCompetenceOpened,
 } from "./domain"
-import { uid } from "./format"
+import { round2, uid } from "./format"
 import { buildSeed } from "./sample"
 import type {
+  AppRole,
   Applicant,
   DB,
   Expense,
@@ -26,16 +36,19 @@ import type {
   ReceiptStatus,
 } from "./types"
 
-const DB_KEY = "verde-db-v1"
+const DB_KEY = "verde-db-v2"
 const SESSION_KEY = "verde-session-v1"
 const MONTH_KEY = "verde-competence-v1"
+const ROLE_KEY = "verde-role-v1"
 
 export type Session = { email: string; name: string }
 
 type StoreValue = {
   db: DB
   competence: string
+  role: AppRole
   session: Session | null
+  setRole: (role: AppRole) => void
   setCompetence: (ym: string) => void
   login: (email: string) => void
   logout: () => void
@@ -45,6 +58,13 @@ type StoreValue = {
   setLineBolsa: (lineId: string, bolsa: number) => void
   setLineStatus: (lineId: string, status: PaymentStatus, reason?: string) => void
   setReceipt: (clientId: string, competence: string, status: ReceiptStatus) => void
+  setReceivedAmount: (clientId: string, competence: string, amount: number) => void
+  allocateBatch: (clientId: string, competence: string) => void
+  reverseAllocation: (allocationId: string, reason: string) => boolean
+  correctClosedLine: (lineId: string, bolsa: number, reason: string) => boolean
+  prepareContract: (offerId: string, applicantId: string) => { ok: true; contractId: string } | { ok: false; error: string }
+  signContract: (contractId: string, party: string) => void
+  activateContract: (contractId: string) => { ok: true; internId: string; months: string[] } | { ok: false; error: string }
   updateIntern: (id: string, patch: Partial<Intern>) => void
   giveBaixa: (id: string, date: string) => void
   undoBaixa: (id: string) => void
@@ -62,9 +82,7 @@ type StoreValue = {
   updateOffer: (id: string, patch: Partial<Omit<Offer, "id">>) => void
   addOffer: (offer: Omit<Offer, "id" | "filled">) => void
   indicate: (offerId: string, applicantId: string) => boolean
-  approveApplicant: (offerId: string, applicantId: string) =>
-    | { ok: true; internId: string; months: string[] }
-    | { ok: false; error: string }
+  approveApplicant: (offerId: string, applicantId: string) => { ok: true } | { ok: false; error: string }
   addApplicant: (applicant: Omit<Applicant, "id">) => void
 }
 
@@ -75,7 +93,7 @@ function loadDb(): DB {
     const raw = localStorage.getItem(DB_KEY)
     if (!raw) return buildSeed()
     const parsed = JSON.parse(raw) as DB
-    if (parsed.version !== 1 || !Array.isArray(parsed.clients) || !Array.isArray(parsed.openedMonths)) return buildSeed()
+    if (parsed.version !== 2 || !Array.isArray(parsed.clients) || !Array.isArray(parsed.allocations)) return buildSeed()
     return parsed
   } catch {
     return buildSeed()
@@ -106,10 +124,15 @@ function displayName(email: string): string {
     .replace(/\b\w/g, (letter) => letter.toUpperCase())
 }
 
+function loadRole(): AppRole {
+  return localStorage.getItem(ROLE_KEY) === "financeiro" ? "financeiro" : "operacao"
+}
+
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [db, setDb] = useState<DB>(loadDb)
   const [session, setSession] = useState<Session | null>(loadSession)
   const [competence, setCompetenceState] = useState(loadMonth)
+  const [role, setRoleState] = useState<AppRole>(loadRole)
 
   useEffect(() => {
     localStorage.setItem(DB_KEY, JSON.stringify(db))
@@ -120,12 +143,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     else localStorage.removeItem(SESSION_KEY)
   }, [session])
 
+  useEffect(() => {
+    localStorage.setItem(ROLE_KEY, role)
+  }, [role])
+
   const api = useMemo<StoreValue>(() => {
     const update = (fn: (current: DB) => DB) => setDb((current) => fn(current))
     return {
       db,
       competence,
+      role,
       session,
+      setRole: (next) => setRoleState(next),
       setCompetence: (ym) => {
         setCompetenceState(ym)
         localStorage.setItem(MONTH_KEY, ym)
@@ -147,11 +176,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           clients: current.clients.map((client) => (client.id === clientId ? { ...client, feeRule: rule } : client)),
         })),
       setLineBolsa: (lineId, bolsa) =>
-        update((current) => ({
-          ...current,
-          lines: current.lines.map((line) => (line.id === lineId ? { ...line, bolsa } : line)),
-        })),
-      setLineStatus: (lineId, status, reason) => update((current) => setPayment(current, lineId, status, reason)),
+        update((current) => {
+          const line = current.lines.find((item) => item.id === lineId)
+          if (!line || isMonthClosed(current, line.competence)) return current
+          return { ...current, lines: current.lines.map((item) => (item.id === lineId ? { ...item, bolsa } : item)) }
+        }),
+      setLineStatus: (lineId, status, reason) =>
+        update((current) => {
+          const line = current.lines.find((item) => item.id === lineId)
+          if (!line || isMonthClosed(current, line.competence)) return current
+          return setPayment(current, lineId, status, reason)
+        }),
       setReceipt: (clientId, month, status) =>
         update((current) => {
           const exists = current.receipts.some((receipt) => receipt.clientId === clientId && receipt.competence === month)
@@ -173,6 +208,49 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               ]
           return { ...current, receipts }
         }),
+      setReceivedAmount: (clientId, month, amount) =>
+        update((current) => {
+          if (isMonthClosed(current, month)) return current
+          const due = dueOf(current, clientId, month)
+          const receivedAmount = round2(Math.max(0, amount))
+          const status = receiptStanding(receivedAmount, due)
+          const exists = current.receipts.some((receipt) => receipt.clientId === clientId && receipt.competence === month)
+          const receipts = exists
+            ? current.receipts.map((receipt) =>
+                receipt.clientId === clientId && receipt.competence === month
+                  ? { ...receipt, receivedAmount, status, receivedAt: receivedAmount > 0 ? receipt.receivedAt ?? HOJE : undefined }
+                  : receipt,
+              )
+            : [...current.receipts, { id: `rc-${clientId}-${month}`, clientId, competence: month, status, receivedAmount, receivedAt: receivedAmount > 0 ? HOJE : undefined }]
+          return { ...current, receipts }
+        }),
+      allocateBatch: (clientId, month) => update((current) => batchAllocate(current, clientId, month)),
+      reverseAllocation: (allocationId, reason) => {
+        const before = db.allocations.length
+        const next = reverseAllocation(db, allocationId, reason)
+        if (next.allocations.length === before) return false
+        setDb(next)
+        return true
+      },
+      correctClosedLine: (lineId, bolsa, reason) => {
+        const next = recordCorrection(db, lineId, bolsa, reason)
+        if (next === db) return false
+        setDb(next)
+        return true
+      },
+      prepareContract: (offerId, applicantId) => {
+        const result = prepareContract(db, offerId, applicantId)
+        if (!result.ok) return result
+        setDb(result.db)
+        return { ok: true, contractId: result.contractId }
+      },
+      signContract: (contractId, party) => update((current) => signContract(current, contractId, party)),
+      activateContract: (contractId) => {
+        const result = activateContract(db, contractId)
+        if (!result.ok) return result
+        setDb(result.db)
+        return { ok: true, internId: result.internId, months: result.months }
+      },
       updateIntern: (id, patch) =>
         update((current) => {
           const intern = current.interns.find((item) => item.id === id)
@@ -266,17 +344,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return true
       },
       approveApplicant: (offerId, applicantId) => {
-        const result = approveCandidate(db, offerId, applicantId, HOJE)
+        const result = approveCandidate(db, offerId, applicantId)
         if (!result.ok) return result
         setDb(result.db)
-        return { ok: true, internId: result.internId, months: result.months }
+        return { ok: true }
       },
       addApplicant: (applicant) =>
         update((current) => ({ ...current, applicants: [...current.applicants, { ...applicant, id: uid("a") }] })),
     }
-  }, [competence, db, session])
+  }, [competence, db, role, session])
 
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
+}
+
+function dueOf(current: DB, clientId: string, ym: string): number {
+  const client = current.clients.find((item) => item.id === clientId)
+  if (!client) return 0
+  const lines = current.lines.filter((line) => line.clientId === clientId && line.competence === ym)
+  return clientMonthFigures(client.feeRule, lines).total
 }
 
 export function useStore(): StoreValue {

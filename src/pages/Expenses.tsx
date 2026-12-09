@@ -9,7 +9,8 @@ export function Expenses() {
   const { db, competence, openCompetence, addExpense, updateExpense, removeExpense, repeatFixedExpenses, addCategory, renameCategory, removeCategory, addExtra, updateExtra, removeExtra } = useStore()
   const toast = useToast()
   const [params, setParams] = useSearchParams()
-  const tab = params.get("aba") === "categorias" || params.get("aba") === "receitas" ? params.get("aba")! : "lancamentos"
+  const tab = params.get("aba") === "categorias" || params.get("aba") === "receitas" || params.get("aba") === "extrato" ? params.get("aba")! : "lancamentos"
+  const statements = db.statements.filter((item) => item.competence === competence)
   const rows = db.expenses.filter((expense) => expense.competence === competence)
   const extras = db.extras.filter((extra) => extra.competence === competence)
   const totals = useMemo(() => {
@@ -33,8 +34,8 @@ export function Expenses() {
   return (
     <div className="page">
       <PageHeader
-        title="Despesas"
-        lede={`Gastos da própria Verde em ${monthLabel(competence).toLowerCase()}, e receitas que não são taxa de estágio. Bolsa não se lança aqui.`}
+        title="Financeiro"
+        lede={`Contas da própria Verde em ${monthLabel(competence).toLowerCase()}: despesas, categorias, receitas extras e o extrato manual. Bolsa não entra aqui.`}
         actions={
           <button
             className="btn"
@@ -55,9 +56,10 @@ export function Expenses() {
         value={tab}
         onChange={setTab}
         tabs={[
-          { id: "lancamentos", label: "Lançamentos" },
+          { id: "lancamentos", label: "Contas a pagar" },
           { id: "categorias", label: "Categorias" },
           { id: "receitas", label: "Receitas extras" },
+          { id: "extrato", label: "Extrato" },
         ]}
       />
       {tab === "lancamentos" ? (
@@ -157,6 +159,37 @@ export function Expenses() {
             toast(ok ? "Categoria excluída." : "Esta categoria já tem lançamentos.")
           }}
         />
+      ) : null}
+      {tab === "extrato" ? (
+        <section className="card">
+          <h2>Extrato manual</h2>
+          <p className="hint">Não há importação de OFX. Cada linha é lançada à mão. Uma está conciliada, uma tem diferença e uma é Pix devolvido.</p>
+          <div className="table-wrap">
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>Data</th>
+                  <th>Descrição</th>
+                  <th className="num">Valor</th>
+                  <th>Estado</th>
+                  <th>Nota</th>
+                </tr>
+              </thead>
+              <tbody>
+                {statements.map((item) => (
+                  <tr key={item.id}>
+                    <td>{brDate(item.date)}</td>
+                    <td>{item.description}</td>
+                    <td className="num">{brl(item.amount)}</td>
+                    <td>{item.status === "diferenca" ? `Diferença ${brl(item.difference ?? 0)}` : item.status === "devolvido" ? "Pix devolvido" : item.status === "conciliado" ? "Conciliado" : "Em aberto"}</td>
+                    <td>{item.note}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {statements.length === 0 ? <p className="hint">Nenhuma linha de extrato nesta competência.</p> : null}
+        </section>
       ) : null}
       {tab === "receitas" ? (
         <div className="stack">

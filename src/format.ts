@@ -79,6 +79,13 @@ export function uid(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 8)}${Date.now().toString(36).slice(-4)}`
 }
 
+export function maskPix(key: string, reveal: boolean): string {
+  if (!key) return ""
+  if (reveal) return key
+  if (key.length <= 4) return "••••"
+  return `•••• ${key.slice(-4)}`
+}
+
 export function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`
 }

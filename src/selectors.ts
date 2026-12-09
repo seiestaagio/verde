@@ -1,12 +1,13 @@
-import { companyResult, contractAlert, needsRecessoPlan, recessoDue, recessoTiming } from "./domain"
-import { norm } from "./format"
+import { activeAllocations, companyResult, contractAlert, needsRecessoPlan, recessoDue, recessoTiming } from "./domain"
+import { norm, round2, sum } from "./format"
 import type { Client, DB, Intern, PaymentStatus, RepasseLine } from "./types"
 import type { ClientFigures } from "./domain"
 import { clientMonthFigures } from "./domain"
 
 export type ClientSummary = ClientFigures & {
   client: Client
-  receipt: "aberto" | "recebido"
+  receipt: "aberto" | "parcial" | "recebido"
+  receivedAmount: number
   receivedAt?: string
 }
 
@@ -21,6 +22,41 @@ export type PersonAlert = {
   intern: Intern
   clientName: string
   detail: string
+}
+
+export function monthMoney(db: DB, ym: string) {
+  const result = resultFor(db, ym)
+  const allocations = activeAllocations(db).filter((item) => item.competence === ym)
+  const lines = new Map(db.lines.map((line) => [line.id, line]))
+  const feeAlloc = sum(allocations.filter((item) => item.target === "taxa").map((item) => item.amount))
+  const thirdParty = sum(
+    allocations
+      .filter((item) => {
+        if (item.target === "custodia") return true
+        if (item.target !== "bolsa" || !item.lineId) return false
+        return lines.get(item.lineId)?.paymentStatus !== "pago"
+      })
+      .map((item) => item.amount),
+  )
+  return {
+    generated: result.resultCompetence,
+    cashIn: round2(feeAlloc + result.extraReceived - result.expensePaid),
+    thirdParty,
+    feeAlloc,
+    result,
+  }
+}
+
+export function custodyAfterBaixa(db: DB) {
+  const interns = new Map(db.interns.map((intern) => [intern.id, intern]))
+  const clients = new Map(db.clients.map((client) => [client.id, client.name]))
+  return db.lines
+    .filter((line) => line.paymentStatus === "retido" && interns.get(line.internId)?.status === "baixa")
+    .map((line) => ({
+      line,
+      name: interns.get(line.internId)?.name ?? "Estagiário",
+      clientName: clients.get(line.clientId) ?? "Cliente",
+    }))
 }
 
 export function resultFor(db: DB, ym: string) {
@@ -47,6 +83,7 @@ export function clientSummaries(db: DB, ym: string): ClientSummary[] {
         client,
         ...figures,
         receipt: receipt?.status ?? "aberto",
+        receivedAmount: receipt?.receivedAmount ?? (receipt?.status === "recebido" ? figures.total : 0),
         receivedAt: receipt?.receivedAt,
       }
     })
@@ -92,7 +129,7 @@ export function repasseRows(db: DB, ym: string, status: PaymentStatus): RepasseR
 
 export function advancedRepasses(db: DB, ym: string): number {
   const openClients = new Set(
-    db.receipts.filter((receipt) => receipt.competence === ym && receipt.status === "aberto").map((receipt) => receipt.clientId),
+    db.receipts.filter((receipt) => receipt.competence === ym && receipt.status !== "recebido").map((receipt) => receipt.clientId),
   )
   return db.lines.filter((line) => line.competence === ym && line.paymentStatus === "pago" && openClients.has(line.clientId)).length
 }

@@ -96,7 +96,9 @@ export function Clients() {
                     {row.count === 0 ? (
                       <span className="muted">Sem estagiários</span>
                     ) : (
-                      <Pill tone={row.receipt === "recebido" ? "ok" : "wait"}>{row.receipt === "recebido" ? "Recebido" : "Em aberto"}</Pill>
+                      <Pill tone={row.receipt === "recebido" ? "ok" : row.receipt === "parcial" ? "hold" : "wait"}>
+                        {row.receipt === "recebido" ? "Recebido" : row.receipt === "parcial" ? "Parcial" : "Em aberto"}
+                      </Pill>
                     )}
                   </td>
                   <td>

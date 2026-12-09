@@ -1,5 +1,6 @@
 import type { Applicant, Client, DB, Expense, ExtraRevenue, FeeRule, Intern, Offer, Recesso } from "./types"
 import { RETENTION_REASONS, activeInMonth } from "./domain"
+import { applySimulation } from "./simulation"
 
 type Spec = {
   id: string
@@ -156,8 +157,8 @@ export function buildSeed(): DB {
     }
   }
 
-  return {
-    version: 1,
+  return applySimulation({
+    version: 2,
     clients,
     interns,
     lines,
@@ -180,7 +181,14 @@ export function buildSeed(): DB {
       { id: "ind-4", offerId: "o01", applicantId: "a04" },
     ],
     openedMonths: [...OPENED],
-  }
+    people: [],
+    contracts: [],
+    documents: [],
+    allocations: [],
+    statements: [],
+    corrections: [],
+    closedMonths: [],
+  })
 }
 
 function spec(

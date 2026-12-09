@@ -7,11 +7,12 @@ import {
   advancedRepasses,
   clientSummaries,
   contractAlerts,
+  custodyAfterBaixa,
+  monthMoney,
   monthSeries,
   recessoAlerts,
   recessoCalendar,
   repasseRows,
-  resultFor,
 } from "../selectors"
 import { useStore } from "../store"
 import { ClosedBanner, PageHeader } from "../components/ui"
@@ -19,7 +20,9 @@ import { ClosedBanner, PageHeader } from "../components/ui"
 export function Dashboard() {
   const { db, competence, openCompetence } = useStore()
   const opened = db.openedMonths.includes(competence)
-  const result = useMemo(() => resultFor(db, competence), [db, competence])
+  const money = useMemo(() => monthMoney(db, competence), [db, competence])
+  const result = money.result
+  const oldCustody = useMemo(() => custodyAfterBaixa(db), [db])
   const clients = useMemo(() => clientSummaries(db, competence), [db, competence])
   const unpaid = clients.filter((item) => item.receipt === "aberto" && item.total > 0)
   const pending = useMemo(() => repasseRows(db, competence, "pendente"), [db, competence])
@@ -63,25 +66,23 @@ export function Dashboard() {
       />
       {!opened ? <ClosedBanner ymLabel={monthLabel(competence)} onOpen={() => openCompetence(competence)} /> : null}
 
-      <p className="section-label">Resultado da Verde</p>
+      <p className="section-label">Três números do mês — independentes</p>
       <div className="kpi-grid">
         <a className="kpi" href="#dre">
-          <span>Resultado da competência</span>
-          <strong className={result.resultCompetence < 0 ? "neg" : ""}>{brl(result.resultCompetence)}</strong>
-          <small>Taxas previstas + outras receitas − despesas lançadas</small>
+          <span>Gerado</span>
+          <strong className={money.generated < 0 ? "neg" : ""}>{brl(money.generated)}</strong>
+          <small>Taxas da competência + outras receitas − despesas. Sem bolsa.</small>
         </a>
-        <a className="kpi" href="#dre">
-          <span>Realizado em caixa</span>
-          <strong className={result.resultCash < 0 ? "neg" : ""}>{brl(result.resultCash)}</strong>
-          <small>Taxas recebidas + receitas recebidas − despesas pagas</small>
-        </a>
-        <Link className="kpi" to="/clientes?situacao=aberto">
-          <span>Taxas a receber</span>
-          <strong>{brl(result.feesToReceive)}</strong>
-          <small>
-            De {brl(result.feeExpected)} previstos · {brl(result.feeReceived)} já recebidos
-          </small>
+        <Link className="kpi" to="/financeiro?aba=extrato">
+          <span>Entrou no caixa</span>
+          <strong className={money.cashIn < 0 ? "neg" : ""}>{brl(money.cashIn)}</strong>
+          <small>Só a taxa já alocada + receitas recebidas − despesas pagas.</small>
         </Link>
+        <a className="kpi" href="#retidos">
+          <span>Dinheiro de terceiros no banco</span>
+          <strong>{brl(money.thirdParty)}</strong>
+          <small>Bolsas e custódia de retido que já entraram. Não é lucro.</small>
+        </a>
       </div>
 
       <p className="section-label">Dinheiro que passa pela Verde — fora do resultado</p>
@@ -110,6 +111,15 @@ export function Dashboard() {
       ) : (
         <p className="hint">Os cartões de repasse aparecem depois de abrir a competência.</p>
       )}
+
+      {oldCustody.length > 0 ? (
+        <div className="banner slim">
+          <p>
+            Custódia depois da baixa: {oldCustody.slice(0, 3).map((item) => `${item.name} (${item.clientName}, ${item.line.competence}, ${brl(item.line.bolsa)})`).join("; ")}.
+            A baixa não zerou o saldo retido.
+          </p>
+        </div>
+      ) : null}
 
       {advanced > 0 ? (
         <div className="banner slim">

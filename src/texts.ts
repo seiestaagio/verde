@@ -10,21 +10,18 @@ export function invoiceSummary(input: {
   fee: number
   total: number
   rule: FeeRule
-  receipt: "aberto" | "recebido"
+  receipt: "aberto" | "parcial" | "recebido"
   receivedAt?: string
-  retained: { name: string; reason: string; bolsa: number }[]
+  receivedAmount?: number
+  retainedCount: number
 }): string {
   const receipt =
     input.receipt === "recebido"
       ? `Recebido${input.receivedAt ? ` em ${input.receivedAt.split("-").reverse().join("/")}` : ""}`
-      : "Em aberto"
-  const retained =
-    input.retained.length === 0
-      ? "Retidos: nenhum."
-      : [
-          `Retidos (${input.retained.length}) — a bolsa continua no total e fica em custódia:`,
-          ...input.retained.map((item) => `- ${item.name} — ${item.reason} — ${brl(item.bolsa)}`),
-        ].join("\n")
+      : input.receipt === "parcial"
+        ? `Parcial: ${brl(input.receivedAmount ?? 0)} de ${brl(input.total)}. Residual ${brl(input.total - (input.receivedAmount ?? 0))}.`
+        : "Em aberto"
+  const retained = input.retainedCount === 0 ? "Retidos: nenhum." : `Retidos: ${input.retainedCount}. O motivo fica na planilha.`
   return [
     `*Verde — competência ${competenceSlash(input.competence)}*`,
     `Cliente: ${input.clientName}`,
@@ -36,10 +33,9 @@ export function invoiceSummary(input: {
     `*Total a receber: ${brl(input.total)}*`,
     "",
     `Recebimento: ${receipt}`,
-    "",
     retained,
     "",
-    "As bolsas não entram na receita nem na despesa da Verde. A taxa é o serviço. Estagiário retido segue no total.",
+    "As bolsas não entram na receita nem na despesa da Verde. Este resumo não traz chave, banco nem o motivo de cada retido.",
   ].join("\n")
 }
 

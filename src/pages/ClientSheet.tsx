@@ -2,9 +2,10 @@ import { useMemo, useState } from "react"
 import { Link, useParams, useSearchParams } from "react-router-dom"
 import { copyText, downloadCsv } from "../browser"
 import { InternDrawer } from "../components/InternDrawer"
+import { MoneyPanel, PasteBox, TrailPanel } from "../components/SheetExtras"
 import { ClosedBanner, MoneyInput, PageHeader, Pill, useToast } from "../components/ui"
 import { RETENTION_REASONS } from "../domain"
-import { brDate, brl, feeFormula, formatPlain, monthLabel, norm, plural, ruleLabel } from "../format"
+import { brDate, brl, feeFormula, formatPlain, maskPix, monthLabel, norm, parseBrl, plural, ruleLabel } from "../format"
 import { clientSummaries, sheetLines } from "../selectors"
 import { useStore } from "../store"
 import type { FeeRule, PaymentStatus } from "../types"
@@ -20,7 +21,7 @@ const FILTERS = [
 export function ClientSheet() {
   const { clientId = "" } = useParams()
   const [params] = useSearchParams()
-  const { db, competence, openCompetence, setFeeRule, setLineBolsa, setLineStatus, setReceipt } = useStore()
+  const { db, competence, role, openCompetence, setFeeRule, setLineBolsa, setLineStatus, setReceipt, correctClosedLine } = useStore()
   const toast = useToast()
   const client = db.clients.find((item) => item.id === clientId)
   const opened = db.openedMonths.includes(competence)
@@ -30,6 +31,10 @@ export function ClientSheet() {
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["id"]>(initialFilter(params.get("foco")))
   const [sort, setSort] = useState<"nome" | "bolsa" | "status">("nome")
   const [internId, setInternId] = useState<string | null>(null)
+  const [trailId, setTrailId] = useState<string | null>(null)
+  const [correction, setCorrection] = useState({ bolsa: "", reason: "" })
+  const closed = db.closedMonths.includes(competence)
+  const revealPix = role === "financeiro"
   if (!client || !summary) {
     return (
       <div className="page">
@@ -63,9 +68,8 @@ export function ClientSheet() {
       rule: client.feeRule,
       receipt: summary.receipt,
       receivedAt: summary.receivedAt,
-      retained: lines
-        .filter((row) => row.line.paymentStatus === "retido")
-        .map((row) => ({ name: row.intern.name, reason: row.line.retentionReason ?? "Sem motivo", bolsa: row.line.bolsa })),
+      receivedAmount: summary.receivedAmount,
+      retainedCount: summary.retainedCount,
     })
     const ok = await copyText(text)
     toast(ok ? "Resumo copiado. Pode colar no WhatsApp ou no e-mail." : "Não foi possível copiar.")
@@ -119,8 +123,47 @@ export function ClientSheet() {
         }
       />
       {!opened ? <ClosedBanner ymLabel={monthLabel(competence)} onOpen={() => openCompetence(competence)} /> : null}
+      {closed ? (
+        <div className="banner slim">
+          <div>
+            <strong>Competência fechada.</strong>
+            <p>A planilha não muda por edição direta. Uma correção posterior pede motivo e fica no histórico.</p>
+            {db.corrections.filter((item) => item.competence === competence).map((item) => (
+              <p key={item.id}>{item.internName}: {item.before} → {item.after}. {item.reason}</p>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      {role !== "financeiro" ? <p className="hint">Papel Operação: a chave Pix aparece mascarada. O papel Financeiro, no topo, mostra a chave inteira.</p> : null}
       {opened ? (
         <>
+          <MoneyPanel clientId={client.id} />
+          <PasteBox clientId={client.id} />
+          {closed ? (
+            <section className="card">
+              <h2>Correção posterior</h2>
+              <div className="filters">
+                <input className="input" placeholder="Nova bolsa" value={correction.bolsa} onChange={(event) => setCorrection({ ...correction, bolsa: event.target.value })} />
+                <input className="input grow" placeholder="Motivo obrigatório" value={correction.reason} onChange={(event) => setCorrection({ ...correction, reason: event.target.value })} />
+                <button
+                  className="btn"
+                  type="button"
+                  onClick={() => {
+                    const parsed = parseBrl(correction.bolsa)
+                    const target = lines[0]
+                    if (!target || parsed === null || !correction.reason.trim()) {
+                      toast("Informe o valor e o motivo. A correção só vale em mês fechado.")
+                      return
+                    }
+                    const ok = correctClosedLine(target.line.id, parsed, correction.reason)
+                    toast(ok ? "Correção registrada com o motivo." : "A competência precisa estar fechada.")
+                  }}
+                >
+                  Registrar correção
+                </button>
+              </div>
+            </section>
+          ) : null}
           <section className="card fee-card">
             <FeeEditor rule={client.feeRule} onChange={(rule) => setFeeRule(client.id, rule)} />
             <div>
@@ -131,6 +174,8 @@ export function ClientSheet() {
               <p>
                 {summary.receipt === "recebido" ? (
                   <Pill tone="ok">Recebido em {brDate(summary.receivedAt)}</Pill>
+                ) : summary.receipt === "parcial" ? (
+                  <Pill tone="hold">Parcial · residual {brl(summary.total - summary.receivedAmount)}</Pill>
                 ) : (
                   <Pill tone="wait">Recebimento em aberto</Pill>
                 )}
@@ -185,9 +230,12 @@ export function ClientSheet() {
                         key={row.line.id}
                         row={row}
                         index={index}
+                        selected={trailId === row.line.id}
+                        revealPix={revealPix}
                         onBolsa={(value) => setLineBolsa(row.line.id, value)}
                         onStatus={(status, reason) => setLineStatus(row.line.id, status, reason)}
                         onOpen={() => setInternId(row.intern.id)}
+                        onTrail={() => setTrailId(row.line.id)}
                         onCopy={(text, message) => void copyText(text).then((ok) => toast(ok ? message : "Não foi possível copiar."))}
                       />
                     ))}
@@ -209,6 +257,7 @@ export function ClientSheet() {
           )}
         </>
       ) : null}
+      {trailId ? <TrailPanel lineId={trailId} onClose={() => setTrailId(null)} /> : null}
       {internId ? <InternDrawer internId={internId} onClose={() => setInternId(null)} /> : null}
     </div>
   )
@@ -217,16 +266,22 @@ export function ClientSheet() {
 function SheetRow({
   row,
   index,
+  selected,
+  revealPix,
   onBolsa,
   onStatus,
   onOpen,
+  onTrail,
   onCopy,
 }: {
   row: ReturnType<typeof sheetLines>[number]
   index: number
+  selected: boolean
+  revealPix: boolean
   onBolsa: (value: number) => void
   onStatus: (status: PaymentStatus, reason?: string) => void
   onOpen: () => void
+  onTrail: () => void
   onCopy: (text: string, message: string) => void
 }) {
   const line = row.line
@@ -234,11 +289,12 @@ function SheetRow({
   const [reasonMode, setReasonMode] = useState(line.retentionReason && !RETENTION_REASONS.includes(line.retentionReason as (typeof RETENTION_REASONS)[number]) ? "outro" : "lista")
   const missingReason = line.paymentStatus !== "retido"
   return (
-    <tr>
+    <tr className={selected ? "selected" : undefined}>
       <td>
         <button className="linkish" type="button" onClick={onOpen}>
           {intern.name}
         </button>
+        <button className="btn small" type="button" onClick={onTrail}>Trilha</button>
         <small className="muted block">{intern.course}</small>
       </td>
       <td className="num">
@@ -268,8 +324,8 @@ function SheetRow({
       <td className="pay-cell">
         {intern.pixKey ? (
           <>
-            <small title={intern.pixKey}>{shorten(intern.pixKey)}</small>
-            <button className="btn small" type="button" onClick={() => onCopy(intern.pixKey, "Chave Pix copiada.")}>
+            <small title={revealPix ? intern.pixKey : "Chave oculta no papel Operação"}>{maskPix(intern.pixKey, revealPix)}</small>
+            <button className="btn small" type="button" disabled={!revealPix} onClick={() => onCopy(intern.pixKey, "Chave Pix copiada.")}>
               Copiar Pix
             </button>
           </>
@@ -399,11 +455,6 @@ function labelStatus(status: PaymentStatus): string {
   if (status === "pago") return "Pago"
   if (status === "retido") return "Retido"
   return "Pendente"
-}
-
-function shorten(value: string): string {
-  if (value.length <= 22) return value
-  return `${value.slice(0, 10)}…${value.slice(-8)}`
 }
 
 function slug(value: string): string {

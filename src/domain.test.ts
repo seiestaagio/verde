@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest"
 import {
+  activateContract,
   activeInMonth,
   addMonths,
   approveCandidate,
+  batchPreview,
   clientMonthFigures,
   companyResult,
   daysBetween,
   giveBaixa,
+  prepareContract,
   repeatFixed,
+  reverseAllocation,
   withCompetenceOpened,
 } from "./domain"
 import { buildSeed } from "./sample"
@@ -138,7 +142,12 @@ describe("dados de exemplo", () => {
     expect(db.lines.filter((line) => line.paymentStatus === "retido").every((line) => line.retentionReason)).toBe(true)
     expect(db.openedMonths).not.toContain("2027-01")
     expect(db.lines.some((line) => line.clientId === "c21" && line.competence === "2026-12")).toBe(false)
-    expect(db.receipts.find((receipt) => receipt.clientId === "c02" && receipt.competence === "2026-12")?.status).toBe("aberto")
+    expect(db.receipts.find((receipt) => receipt.clientId === "c02" && receipt.competence === "2026-12")?.status).toBe("parcial")
+    expect(db.closedMonths).toContain("2026-09")
+    expect(db.corrections.some((item) => item.competence === "2026-09" && item.reason.length > 0)).toBe(true)
+    expect(db.statements.some((item) => item.status === "diferenca")).toBe(true)
+    expect(db.statements.some((item) => item.status === "devolvido")).toBe(true)
+    expect(db.applicants.some((item) => item.duplicateOf)).toBe(true)
   })
 
   it("não mistura bolsa no resultado de dezembro", () => {
@@ -155,18 +164,37 @@ describe("dados de exemplo", () => {
 })
 
 describe("aprovação e resumo", () => {
-  it("transforma um inscrito em estagiário ativo num passo", () => {
+  it("aprova a candidatura sem ativar o estagiário", () => {
     const seed = buildSeed()
-    const approved = approveCandidate(seed, "o07", "a01", "2026-12-09")
+    const before = seed.interns.length
+    const approved = approveCandidate(seed, "o07", "a01")
     expect(approved.ok).toBe(true)
     if (!approved.ok) return
-    const intern = approved.db.interns.find((item) => item.id === approved.internId)
-    expect(intern?.status).toBe("ativo")
-    expect(intern?.clientId).toBe("c13")
-    expect(intern?.defaultBolsa).toBe(2000)
-    expect(approved.months).toContain("2026-12")
-    expect(approved.db.lines.some((line) => line.internId === intern?.id && line.paymentStatus === "pendente")).toBe(true)
-    expect(approveCandidate(approved.db, "o07", "a01", "2026-12-09").ok).toBe(false)
+    expect(approved.db.interns).toHaveLength(before)
+    expect(approved.db.indications.some((item) => item.offerId === "o07" && item.applicantId === "a01" && item.approved)).toBe(true)
+    const draft = prepareContract(approved.db, "o07", "a01")
+    expect(draft.ok).toBe(true)
+    if (!draft.ok) return
+    expect(draft.db.contracts.find((item) => item.id === draft.contractId)?.status).toBe("formalizacao")
+    expect(activateContract(draft.db, draft.contractId).ok).toBe(false)
+  })
+
+  it("não deixa a ativação mexer num mês fechado e exclui retido da alocação", () => {
+    const seed = buildSeed()
+    const ready = seed.contracts.find((item) => item.id === "tce-pronto")
+    expect(ready?.status).toBe("assinado")
+    const activated = activateContract(seed, "tce-pronto")
+    expect(activated.ok).toBe(true)
+    if (!activated.ok) return
+    expect(activated.months).toContain("2027-01")
+    expect(activated.months).not.toContain("2026-09")
+    expect(activated.db.lines.some((line) => line.internId === activated.internId && line.competence === "2026-09")).toBe(false)
+    const preview = batchPreview(seed, "c02", "2026-12")
+    expect(preview.excluded.some((item) => item.why.toLowerCase().includes("custódia") || item.why.toLowerCase().includes("retido"))).toBe(true)
+    const original = seed.allocations.find((item) => item.reversedAt)
+    expect(original).toBeTruthy()
+    const reversed = reverseAllocation(seed, original!.id, "teste")
+    expect(reversed.allocations.filter((item) => item.reversalOf === original!.id || item.id === original!.id).length).toBeGreaterThan(0)
   })
 
   it("escreve o resumo sem tratar bolsa como receita", () => {
@@ -179,13 +207,16 @@ describe("aprovação e resumo", () => {
       fee: 240,
       total: 2240,
       rule: { type: "percent", percent: 12 },
-      receipt: "aberto",
-      retained: [{ name: "Ana Silva", reason: "Folha de ponto não enviada", bolsa: 1000 }],
+      receipt: "parcial",
+      receivedAmount: 1000,
+      retainedCount: 1,
     })
     expect(text).toContain("Taxa de serviço")
     expect(text).toContain("Total a receber")
     expect(text).toContain("não entram na receita")
-    expect(text).toContain("Folha de ponto não enviada")
+    expect(text).toContain("Retidos: 1")
+    expect(text.toLowerCase()).not.toContain("folha de ponto")
+    expect(text.toLowerCase()).not.toContain("pix")
     expect(text.toLowerCase()).not.toContain("receita de bolsa")
   })
 })
