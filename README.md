@@ -1,6 +1,6 @@
 # Verde
 
-Protótipo de gestão para um agente de integração de estágios. A competência do mês organiza clientes, repasses e o resultado da taxa. Bolsas não entram na receita nem na despesa.
+Protótipo do fechamento da SEI. A folha (mês comercial de 30 dias), o boleto com vencimento no mês seguinte e o Pix do estagiário são três calendários. A nota fiscal é só da taxa. A bolsa não entra na receita.
 
 Interface em português, valores em real. Os dados são fictícios e ficam no navegador.
 

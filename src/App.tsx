@@ -1,12 +1,12 @@
 import { Navigate, Route, Routes } from "react-router-dom"
 import { Shell } from "./components/Shell"
-import { ClientSheet } from "./pages/ClientSheet"
-import { Clients } from "./pages/Clients"
+import { Boletos } from "./pages/Boletos"
 import { Dashboard } from "./pages/Dashboard"
-import { Expenses } from "./pages/Expenses"
-import { Interns } from "./pages/Interns"
+import { FolhaCliente, FolhaLista } from "./pages/Folha"
 import { Login } from "./pages/Login"
-import { Offers } from "./pages/Offers"
+import { Pendencias } from "./pages/Pendencias"
+import { Pix } from "./pages/Pix"
+import { Unidades } from "./pages/Unidades"
 import { useStore } from "./store"
 
 function Private() {
@@ -21,12 +21,12 @@ export function App() {
       <Route path="/entrar" element={<Login />} />
       <Route element={<Private />}>
         <Route path="/" element={<Dashboard />} />
-        <Route path="/clientes" element={<Clients />} />
-        <Route path="/clientes/:clientId" element={<ClientSheet />} />
-        <Route path="/estagiarios" element={<Interns />} />
-        <Route path="/ofertas" element={<Offers />} />
-        <Route path="/financeiro" element={<Expenses />} />
-        <Route path="/despesas" element={<Navigate to="/financeiro" replace />} />
+        <Route path="/folha" element={<FolhaLista />} />
+        <Route path="/folha/:clientId" element={<FolhaCliente />} />
+        <Route path="/boletos" element={<Boletos />} />
+        <Route path="/pix" element={<Pix />} />
+        <Route path="/pendencias" element={<Pendencias />} />
+        <Route path="/unidades" element={<Unidades />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

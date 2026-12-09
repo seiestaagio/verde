@@ -1,5 +1,3 @@
-import type { FeeRule } from "./types"
-
 export function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100
 }
@@ -58,17 +56,6 @@ export function monthShort(ym: string): string {
 export function competenceSlash(ym: string): string {
   const [year, month] = ym.split("-")
   return `${month}/${year}`
-}
-
-export function feeFormula(rule: FeeRule, bolsa: number, count: number, fee: number): string {
-  if (count === 0) return "Sem estagiário neste mês, a taxa fica zerada."
-  if (rule.type === "percent") return `${formatPlain(rule.percent)}% × ${brl(bolsa)} em bolsas = ${brl(fee)}. Retidos entram na conta.`
-  return `${brl(rule.amount)} × ${count} estagiários = ${brl(fee)}. Retidos entram na conta.`
-}
-
-export function ruleLabel(rule: FeeRule): string {
-  if (rule.type === "percent") return `${formatPlain(rule.percent)}% da bolsa`
-  return `${brl(rule.amount)} por estagiário`
 }
 
 export function norm(value: string): string {

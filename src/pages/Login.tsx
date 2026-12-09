@@ -26,8 +26,8 @@ export function Login() {
     <div className="login">
       <section className="login-aside">
         <span className="mark">V</span>
-        <h1>Verde</h1>
-        <p>Agente de integração de estágios. A competência do mês, o repasse e a taxa — no mesmo lugar.</p>
+        <h1>SEI</h1>
+        <p>Fechamento da SEI. A folha, o boleto e o Pix do estagiário não são o mesmo mês.</p>
       </section>
       <section className="login-panel">
         <form onSubmit={submit}>

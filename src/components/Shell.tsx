@@ -5,15 +5,16 @@ import { useStore } from "../store"
 import { useToast } from "./ui"
 
 const LINKS = [
-  { to: "/", label: "Dashboard", end: true },
-  { to: "/clientes", label: "Clientes e Repasses", end: false },
-  { to: "/estagiarios", label: "Estagiários", end: false },
-  { to: "/ofertas", label: "Ofertas", end: false },
-  { to: "/financeiro", label: "Financeiro", end: false },
+  { to: "/", label: "Início", end: true },
+  { to: "/folha", label: "Folha", end: false },
+  { to: "/boletos", label: "Boletos e NFS-e", end: false },
+  { to: "/pix", label: "Pix", end: false },
+  { to: "/pendencias", label: "Pendências", end: false },
+  { to: "/unidades", label: "Unidades", end: false },
 ]
 
 export function Shell() {
-  const { competence, setCompetence, session, logout, reset, role, setRole } = useStore()
+  const { competence, setCompetence, session, logout, reset } = useStore()
   const toast = useToast()
   const index = (MONTHS as readonly string[]).indexOf(competence)
 
@@ -21,10 +22,10 @@ export function Shell() {
     <div className="shell">
       <aside className="sidebar">
         <div className="brand">
-          <span className="mark">V</span>
+          <span className="mark">S</span>
           <span>
-            <strong>Verde</strong>
-            <small>Agente de integração</small>
+            <strong>SEI</strong>
+            <small>Fechamento</small>
           </span>
         </div>
         <nav className="nav">
@@ -34,59 +35,27 @@ export function Shell() {
             </NavLink>
           ))}
         </nav>
-        <p className="side-note">Protótipo local. Dados fictícios neste navegador. O login na nuvem fica na tela Entrar.</p>
+        <p className="side-note">Protótipo Verde com o fechamento real da SEI. Dados de exemplo no padrão do backup, neste navegador.</p>
       </aside>
       <div className="main">
         <header className="topbar">
           <div className="month-switch">
-            <span>Competência</span>
-            <button className="btn small" type="button" disabled={index <= 0} onClick={() => setCompetence(MONTHS[index - 1])} aria-label="Mês anterior">
-              ‹
-            </button>
-            <select className="input" aria-label="Competência" value={competence} onChange={(event) => setCompetence(event.target.value)}>
+            <span>Folha</span>
+            <button className="btn small" type="button" disabled={index <= 0} onClick={() => setCompetence(MONTHS[index - 1])} aria-label="Competência anterior">‹</button>
+            <select className="input" aria-label="Competência da folha" value={competence} onChange={(event) => setCompetence(event.target.value)}>
               {MONTHS.map((ym) => (
-                <option key={ym} value={ym}>
-                  {monthLabel(ym)}
-                </option>
+                <option key={ym} value={ym}>{monthLabel(ym)}</option>
               ))}
             </select>
-            <button
-              className="btn small"
-              type="button"
-              disabled={index < 0 || index >= MONTHS.length - 1}
-              onClick={() => setCompetence(MONTHS[index + 1])}
-              aria-label="Próximo mês"
-            >
-              ›
-            </button>
+            <button className="btn small" type="button" disabled={index < 0 || index >= MONTHS.length - 1} onClick={() => setCompetence(MONTHS[index + 1])} aria-label="Próxima competência">›</button>
           </div>
-          <label className="role-switch">
-            Papel
-            <select className="input" aria-label="Papel de acesso" value={role} onChange={(event) => setRole(event.target.value as "operacao" | "financeiro")}>
-              <option value="operacao">Operação</option>
-              <option value="financeiro">Financeiro</option>
-            </select>
-          </label>
           <details className="userbox">
             <summary>{session?.name ?? "Conta"}</summary>
             <div>
               <p>{session?.email}</p>
-              <p className="hint">Esta sessão vale só neste navegador. O acesso de qualquer computador entra na mesma tela de login.</p>
-              <button
-                className="btn"
-                type="button"
-                onClick={() => {
-                  if (window.confirm("Restaurar os dados de exemplo? As edições deste navegador serão desfeitas.")) {
-                    reset()
-                    toast("Dados de exemplo restaurados.")
-                  }
-                }}
-              >
-                Restaurar dados de exemplo
-              </button>
-              <button className="btn" type="button" onClick={logout}>
-                Sair
-              </button>
+              <p className="hint">Sessão só neste navegador. O acesso na nuvem continua na tela Entrar.</p>
+              <button className="btn" type="button" onClick={() => { if (window.confirm("Restaurar os dados de exemplo?")) { reset(); toast("Dados restaurados.") } }}>Restaurar dados de exemplo</button>
+              <button className="btn" type="button" onClick={logout}>Sair</button>
             </div>
           </details>
         </header>

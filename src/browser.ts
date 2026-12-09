@@ -1,4 +1,6 @@
-import { toCsv } from "./texts"
+function toCsv(rows: string[][]): string {
+  return rows.map((row) => row.map((value) => (/[";\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value)).join(";")).join("\r\n")
+}
 
 export function downloadCsv(filename: string, rows: string[][]): void {
   const blob = new Blob(["\uFEFF" + toCsv(rows)], { type: "text/csv;charset=utf-8" })
